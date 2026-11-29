@@ -1,0 +1,3 @@
+slice,observations,fold_mean_score,root_errors,vowel_errors,consonant_errors,triple_errors,triple_error_fraction
+id,180619,0.964537790,9075,2409,2937,12632,0.069937271
+ood,101088,0.836754945,22516,4689,4484,28837,0.285266303

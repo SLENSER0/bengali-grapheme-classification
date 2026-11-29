@@ -1,0 +1,3 @@
+true_triple_seen_in_train,ood_images,root_errors,root_error_fraction,vowel_errors,vowel_error_fraction,consonant_errors,consonant_error_fraction,triple_errors,triple_error_fraction
+False,100502,22493,0.223806491,4684,0.046606038,4343,0.043213070,28679,0.285357505
+True,586,23,0.039249147,5,0.008532423,141,0.240614334,158,0.269624573
