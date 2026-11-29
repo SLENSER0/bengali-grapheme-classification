@@ -48,16 +48,23 @@ def test_ink_quartiles_use_only_training_rows_and_match_by_id():
 def test_raw_gallery_reads_selected_rows_by_id(tmp_path, monkeypatch):
     import pyarrow as pa
     import pyarrow.parquet as pq
-    from bengali import hw3_data
+    from bengali import data, hw3_data
 
     monkeypatch.setattr(hw3_data, "RAW_H", 12)
     monkeypatch.setattr(hw3_data, "RAW_W", 14)
+    monkeypatch.setattr(data, "RAW_H", 12)
+    monkeypatch.setattr(data, "RAW_W", 14)
     fields = {"image_id": ["i3", "i0", "i2", "i1"]}
     fields.update({str(i): np.array([i, i+1, i+2, i+3], dtype=np.uint8) for i in range(168)})
     pq.write_table(pa.table(fields), tmp_path/"train_image_data_0.parquet", row_group_size=2)
     examples = pd.DataFrame({"image_id": ["i1", "i0"], "annotation": ["1/0/0"]*2, "prediction": ["2/0/0"]*2})
     hw3_data.raw_gallery(tmp_path, examples, tmp_path)
     assert (tmp_path/"raw_crop.png").stat().st_size > 1000
+    ink = hw3_data.ink_from_parquet(tmp_path).set_index("image_id")
+    for offset, image_id in enumerate(fields["image_id"]):
+        image = (np.arange(168, dtype="uint8") + offset).reshape(12, 14)
+        _, stats = data.crop_resize(image)
+        assert ink.loc[image_id, "ink_frac"] == stats["ink_frac"]
 
 
 def test_official_labels_are_joined_by_id_and_separate_agreement_from_accuracy(tmp_path, monkeypatch):
@@ -78,7 +85,7 @@ def test_official_labels_are_joined_by_id_and_separate_agreement_from_accuracy(t
     metrics = {seed: slice_scores(run.reset_index().merge(labels, on="image_id")) for (_, seed), run in runs.items()}
     monkeypatch.setattr(hw3_data, "load_json", lambda p: metrics[int(p.split("seed")[1].split("/")[0])])
     flags, _ = seed_stability(runs)
-    examples = pd.DataFrame({"image_id": ["b"], "annotation": ["1/1/1"]})
+    examples = pd.DataFrame({"image_id": ["b"], "annotation": ["1/1/1"], "fold": [0], "slice": ["ood"]})
     args = SimpleNamespace(train_csv=tmp_path/"train.csv", image_index=None, raw_dir=None)
     hw3_data.analyze_labels(split, runs, flags, examples, args, tmp_path)
     rates = pd.read_csv(tmp_path/"seed_correctness.csv").set_index(["seed", "slice", "disagreement"])
@@ -87,3 +94,6 @@ def test_official_labels_are_joined_by_id_and_separate_agreement_from_accuracy(t
     assert rates.loc[(44, "ood", False), "error_fraction"] == 0
     counts = pd.read_csv(tmp_path/"pattern_counts.csv").set_index(["slice", "pattern"])
     assert counts.loc[("ood", "wrong_known_triple"), "errors"] == 1
+    support = pd.read_csv(tmp_path / "examples_train_support.csv")
+    assert support.loc[0, "train_true_triple"] == 0
+    assert support.loc[0, "train_predicted_triple"] == 1

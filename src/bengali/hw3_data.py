@@ -5,7 +5,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from .hw2_evaluate import FOLDS, KEY, PREDICTIONS, SEEDS
+from .hw2_evaluate import KEY, PREDICTIONS, SEEDS
 from .metric import score_frame, slice_scores
 from .splits import fold_indices
 from .utils import COMPONENTS, RAW_H, RAW_W, load_json, resolve
@@ -13,6 +13,23 @@ from .utils import COMPONENTS, RAW_H, RAW_W, load_json, resolve
 
 def error_flags(frame):
     return (frame[COMPONENTS].to_numpy() != frame[PREDICTIONS].to_numpy()).any(axis=1)
+
+
+def ink_from_parquet(raw_dir):
+    """Use the original crop preprocessing to measure each official scan, one shard at a time."""
+    from .data import crop_resize, read_parquet_images
+
+    parts = []
+    for path in sorted(raw_dir.glob("train_image_data_*.parquet")):
+        ids, images = read_parquet_images(path)
+        density = np.fromiter((crop_resize(image)[1]["ink_frac"] for image in images),
+                              dtype=np.float64, count=len(images))
+        parts.append(pd.DataFrame({"image_id": ids, "ink_frac": density}))
+        print(f"{path.name}: measured ink density for {len(ids)} images", flush=True)
+        del images
+    if not parts:
+        raise ValueError(f"No training image shards in {raw_dir}")
+    return pd.concat(parts, ignore_index=True)
 
 
 def ink_analysis(folds, val, ink):
@@ -41,6 +58,24 @@ def ink_analysis(folds, val, ink):
         raise ValueError("At least one density band is empty on validation")
     report["triple_error_fraction"] = report.triple_errors / report.n
     return detail, report.reset_index()
+
+
+def plot_ink(detail, out):
+    bands = ["low", "middle", "high"]
+    fig, axes = plt.subplots(1, 2, figsize=(8.2, 3.35), sharey=True, layout="constrained")
+    for ax, (part, title, color) in zip(axes, [
+        ("id", "Знакомые графемы · ID", "#176b67"), ("ood", "Невиданные графемы · OOD", "#b05832")
+    ]):
+        values = detail[detail["slice"] == part].pivot(index="band", columns="fold", values="score").loc[bands]
+        ax.plot(range(3), values, color="#bfc5c6", linewidth=1, alpha=.8, marker=".")
+        ax.plot(range(3), values.mean(axis=1), color=color, linewidth=2.5, marker="o")
+        ax.set(title=title, xticks=range(3), xticklabels=["Низкая", "Средняя", "Высокая"])
+        ax.grid(axis="y", alpha=.18)
+        ax.spines[["top", "right"]].set_visible(False)
+    axes[0].set_ylabel("Взвешенный macro-recall")
+    fig.supxlabel("Доля пикселей со штрихами", fontsize=10)
+    fig.savefig(out / "ink_density.png", dpi=150)
+    plt.close(fig)
 
 
 def raw_gallery(raw_dir, examples, out):
@@ -105,20 +140,28 @@ def analyze_labels(split, runs, flags, cases, args, out):
         triple = by_id.loc[row.image_id, COMPONENTS].tolist()
         if "/".join(map(str, triple)) != row.annotation:
             raise ValueError(f"Official label and published gallery disagree: {row.image_id}")
+    examples_train = []
     for fold, frame in val.items():
         train = folds.iloc[fold_indices(folds, fold)["train"]]
-        observed = pd.MultiIndex.from_frame(train[COMPONENTS].drop_duplicates())
+        train_counts = train.groupby(COMPONENTS).size()
+        for case in cases[cases.fold == fold].itertuples():
+            truth = tuple(by_id.loc[case.image_id, COMPONENTS])
+            prediction = tuple(runs[fold, 42].loc[(case.image_id, case.slice), PREDICTIONS])
+            examples_train.append(dict(image_id=case.image_id, fold=fold, slice=case.slice,
+                                       train_true_triple=int(train_counts.get(truth, 0)),
+                                       train_predicted_triple=int(train_counts.get(prediction, 0))))
         for part, group in frame.groupby("slice"):
             cons, pred = group.consonant_diacritic, group.pred_consonant_diacritic
             masks = {"root_59_to_81": (group.grapheme_root == 59) & (group.pred_grapheme_root == 81),
                      "missing_consonant": (cons != 0) & (pred == 0),
                      "added_consonant": (cons == 0) & (pred != 0)}
             if part == "ood":
-                seen = pd.MultiIndex.from_arrays([group[p] for p in PREDICTIONS]).isin(observed)
+                seen = pd.MultiIndex.from_arrays([group[p] for p in PREDICTIONS]).isin(train_counts.index)
                 masks["wrong_known_triple"] = error_flags(group) & seen
             for kind, mask in masks.items():
                 rows.append(dict(fold=fold, slice=part, pattern=kind, n=len(group), errors=int(mask.sum())))
     pd.DataFrame(rows).to_csv(out / "pattern_counts.csv", index=False)
+    pd.DataFrame(examples_train).to_csv(out / "examples_train_support.csv", index=False)
     accuracy = []
     for seed in SEEDS:
         table = flags[["triple"]].rename(columns={"triple": "disagreement"}).join(
@@ -129,8 +172,12 @@ def analyze_labels(split, runs, flags, cases, args, out):
     pd.DataFrame(accuracy).to_csv(out / "seed_correctness.csv", index=False, float_format="%.9f")
     if args.image_index:
         ink = pd.read_csv(resolve(args.image_index), usecols=["image_id", "ink_frac"])
+    elif args.raw_dir:
+        ink = ink_from_parquet(resolve(args.raw_dir))
+    if args.image_index or args.raw_dir:
         detail, bands = ink_analysis(folds, val, ink)
         detail.to_csv(out / "ink_per_fold.csv", index=False, float_format="%.9f")
         bands.to_csv(out / "ink.csv", index=False, float_format="%.9f")
+        plot_ink(detail, out)
     if args.raw_dir:
         raw_gallery(resolve(args.raw_dir), cases, out)

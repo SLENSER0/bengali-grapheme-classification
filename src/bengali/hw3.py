@@ -205,7 +205,7 @@ def main():
     parser.add_argument("--out", default="results/hw3")
     parser.add_argument("--train-csv", help="Official train.csv for independent metric and error checks")
     parser.add_argument("--image-index", help="train_128_index.csv containing ink_frac")
-    parser.add_argument("--raw-dir", help="Official directory with train_image_data_*.parquet for paired gallery")
+    parser.add_argument("--raw-dir", help="Official training Parquet files for scan/crop pairs and ink density")
     args = parser.parse_args()
     if (args.image_index or args.raw_dir) and not args.train_csv:
         parser.error("--image-index and --raw-dir require --train-csv")

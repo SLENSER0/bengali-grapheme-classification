@@ -1,0 +1,5 @@
+image_id,fold,slice,train_true_triple,train_predicted_triple
+Train_37124,1,id,116,108
+Train_169558,1,id,140,119
+Train_47926,3,id,126,0
+Train_176132,3,ood,0,132
